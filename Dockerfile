@@ -1,8 +1,12 @@
-FROM nginxinc/nginx-unprivileged:alpine
+FROM python:3.12-alpine
 
-COPY --chown=101:101 index.html /usr/share/nginx/html/index.html
-COPY --chown=101:101 nginx.conf /etc/nginx/nginx.conf
+WORKDIR /app
+
+COPY index.html /app/index.html
+
+ENV PYTHONDONTWRITEBYTECODE=1
+ENV PYTHONUNBUFFERED=1
 
 EXPOSE 8080
 
-CMD ["nginx", "-g", "daemon off;"]
+CMD ["python", "-m", "http.server", "8080", "--bind", "0.0.0.0", "--directory", "/app"]
