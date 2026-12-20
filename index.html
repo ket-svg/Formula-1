@@ -6,9 +6,6 @@
   <title>FOMULAR 1</title>
   <!-- Preconnect hints for faster TLS handshakes on mobile networks -->
   <link rel="preconnect" href="https://cdn.tailwindcss.com" crossorigin />
-  <link rel="preconnect" href="https://www.gstatic.com" crossorigin />
-  <link rel="preconnect" href="https://firestore.googleapis.com" crossorigin />
-  <link rel="preconnect" href="https://identitytoolkit.googleapis.com" crossorigin />
   <link rel="preconnect" href="https://images.unsplash.com" crossorigin />
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -367,15 +364,123 @@
     </div>
   </div>
 
+  <!-- Complete Application Logic (no external backend) -->
   <script type="module">
-    import {
-      getFirestore, doc, getDoc, setDoc, updateDoc, addDoc, deleteDoc,
-      collection, getDocs, onSnapshot, enableIndexedDbPersistence
+    /* ============================================================
+       Local Database Engine (replaces the cloud backend)
+       Data is stored in this browser's localStorage. It keeps the
+       same call shape the app already used, so the logic is intact.
+       ============================================================ */
+    const LOCAL_DB_KEY = 'fomular1_local_db_v1';
+    const dbListeners = new Set();
+
+    function readLocalStore() {
+      try {
+        return JSON.parse(localStorage.getItem(LOCAL_DB_KEY)) || {};
+      } catch (_) {
+        return {};
+      }
+    }
+
+    function notifyListeners() {
+      dbListeners.forEach((fn) => { try { fn(); } catch (_) {} });
+    }
+
+    function writeLocalStore(store) {
+      localStorage.setItem(LOCAL_DB_KEY, JSON.stringify(store));
+      notifyListeners();
+    }
+
+    // Keep other open tabs of the app in sync
+    window.addEventListener('storage', (e) => {
+      if (e.key === LOCAL_DB_KEY) notifyListeners();
+    });
+
+    const newLocalId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+    const cloneData = (v) => JSON.parse(JSON.stringify(v));
+
+    // The app passes ('artifacts', appId, 'public', 'data', name[, id])
+    function collection(_db, ...segs) {
+      return { name: segs[segs.length - 1] };
+    }
+    function doc(_db, ...segs) {
+      return { name: segs[segs.length - 2], id: segs[segs.length - 1] };
+    }
+
+    function makeDocSnap(id, data) {
+      const exists = data !== undefined && data !== null;
+      return {
+        id,
+        exists: () => exists,
+        data: () => (exists ? cloneData(data) : undefined),
+      };
+    }
+
+    async function getDoc(ref) {
+      const rows = readLocalStore()[ref.name] || {};
+      return makeDocSnap(ref.id, rows[ref.id]);
+    }
+
+    async function getDocs(colRefObj) {
+      const rows = readLocalStore()[colRefObj.name] || {};
+      const docs = Object.keys(rows).map((id) => makeDocSnap(id, rows[id]));
+      return { docs, empty: docs.length === 0, size: docs.length };
+    }
+
+    async function setDoc(ref, data) {
+      const store = readLocalStore();
+      store[ref.name] = store[ref.name] || {};
+      store[ref.name][ref.id] = cloneData(data);
+      writeLocalStore(store);
+    }
+
+    async function updateDoc(ref, patch) {
+      const store = readLocalStore();
+      const rows = store[ref.name] || {};
+      if (rows[ref.id] === undefined) throw new Error('NOT_FOUND');
+      rows[ref.id] = { ...rows[ref.id], ...cloneData(patch) };
+      store[ref.name] = rows;
+      writeLocalStore(store);
+    }
+
+    async function addDoc(colRefObj, data) {
+      const store = readLocalStore();
+      const id = newLocalId();
+      store[colRefObj.name] = store[colRefObj.name] || {};
+      store[colRefObj.name][id] = cloneData(data);
+      writeLocalStore(store);
+      return { id };
+    }
+
+    async function deleteDoc(ref) {
+      const store = readLocalStore();
+      if (store[ref.name]) delete store[ref.name][ref.id];
+      writeLocalStore(store);
+    }
+
+    function onSnapshot(colRefObj, next, errorCb) {
+      const emit = () => {
+        try {
+          const rows = readLocalStore()[colRefObj.name] || {};
+          const docs = Object.keys(rows).map((id) => makeDocSnap(id, rows[id]));
+          next({ docs, empty: docs.length === 0, size: docs.length });
+        } catch (err) {
+          if (errorCb) errorCb(err);
+        }
+      };
+      dbListeners.add(emit);
+      emit();
+      return () => dbListeners.delete(emit);
+    }
+
+    function createLocalDb() {
+      return { engine: 'local-storage' };
+    }
 
     /* ============================================================
        Configuration & Constants
        ============================================================ */
-    const appId = typeof __app_id !== 'undefined' ? __app_id : 'fomular-1-app';
+    const appId = 'fomular-1-app';
 
     const ADMIN_PHONE = '0758878297';
     const ADMIN_PASS = 'Prince700';
@@ -472,6 +577,7 @@
     ];
 
     /* ============================================================
+       State & Database Refs
        ============================================================ */
     let app = null;
     let auth = null;
@@ -602,7 +708,9 @@
     window.closePromoPopup = () => document.getElementById('promo-popup').classList.add('hidden');
 
     /* ============================================================
+       Data Init & Real-Time Listeners
        ============================================================ */
+    async function initDatabase() {
       try {
         const refParam = new URLSearchParams(window.location.search).get('ref');
         if (refParam) {
@@ -612,24 +720,13 @@
         }
       } catch (_) {}
 
-        showToast('Cloud database config missing.', 'error');
-        return;
-      }
-
       setSyncIndicator(true);
       try {
-        auth = getAuth(app);
-        db = getFirestore(app);
-        enableIndexedDbPersistence(db).catch(() => {});
-
-        const authPromise = (typeof __initial_auth_token !== 'undefined' && __initial_auth_token)
-          ? signInWithCustomToken(auth, __initial_auth_token)
-          : signInAnonymously(auth);
-
-        await withTimeout(authPromise, 3000);
+        db = createLocalDb();
+        auth = { currentUser: { uid: 'local-device' } };
         fbUser = auth.currentUser;
       } catch (err) {
-        console.warn('Fast-connect warning:', err?.message || err);
+        console.warn('Local storage warning:', err?.message || err);
       } finally {
         setSyncIndicator(false);
       }
@@ -640,15 +737,7 @@
         showToast('Database not ready. Please try again.', 'error');
         return false;
       }
-      if (!auth.currentUser) {
-        try {
-          await withTimeout(signInAnonymously(auth), 4000);
-          fbUser = auth.currentUser;
-        } catch (err) {
-          showToast('Connection slow. Please retry.', 'error');
-          return false;
-        }
-      }
+      if (!auth.currentUser) auth.currentUser = { uid: 'local-device' };
       return true;
     }
 
@@ -1803,6 +1892,7 @@
     };
 
     // Boot immediately (non-blocking)
+    initDatabase();
   </script>
 </body>
 </html>
