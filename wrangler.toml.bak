@@ -1,0 +1,8 @@
+name = "formula-1-platform"
+main = "src/worker.js"
+compatibility_date = "2026-12-19"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "formula"
+database_id = "6705629c-a0df-4fc8-b42b-c0bc8e6db125"
