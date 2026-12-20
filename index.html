@@ -367,20 +367,15 @@
     </div>
   </div>
 
-  <!-- Firebase + Complete Application Logic -->
   <script type="module">
-    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
-    import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
     import {
       getFirestore, doc, getDoc, setDoc, updateDoc, addDoc, deleteDoc,
       collection, getDocs, onSnapshot, enableIndexedDbPersistence
-    } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
     /* ============================================================
        Configuration & Constants
        ============================================================ */
     const appId = typeof __app_id !== 'undefined' ? __app_id : 'fomular-1-app';
-    const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : null;
 
     const ADMIN_PHONE = '0758878297';
     const ADMIN_PASS = 'Prince700';
@@ -477,7 +472,6 @@
     ];
 
     /* ============================================================
-       State & Firebase Refs
        ============================================================ */
     let app = null;
     let auth = null;
@@ -608,9 +602,7 @@
     window.closePromoPopup = () => document.getElementById('promo-popup').classList.add('hidden');
 
     /* ============================================================
-       Firebase Init & Real-Time Listeners
        ============================================================ */
-    async function initFirebase() {
       try {
         const refParam = new URLSearchParams(window.location.search).get('ref');
         if (refParam) {
@@ -620,14 +612,12 @@
         }
       } catch (_) {}
 
-      if (!firebaseConfig) {
         showToast('Cloud database config missing.', 'error');
         return;
       }
 
       setSyncIndicator(true);
       try {
-        app = initializeApp(firebaseConfig);
         auth = getAuth(app);
         db = getFirestore(app);
         enableIndexedDbPersistence(db).catch(() => {});
@@ -1813,7 +1803,6 @@
     };
 
     // Boot immediately (non-blocking)
-    initFirebase();
   </script>
 </body>
 </html>

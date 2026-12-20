@@ -1,20 +1,108 @@
-const cors = {"access-control-allow-origin":"*","access-control-allow-methods":"GET,POST,PATCH,DELETE,OPTIONS","access-control-allow-headers":"content-type,authorization"};
-const json=(v,s=200)=>new Response(JSON.stringify(v),{status:s,headers:{...cors,"content-type":"application/json"}});
-const id=()=>crypto.randomUUID();
-const hash=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s)))).map(x=>x.toString(16).padStart(2,'0')).join('');
-const tables=new Set(['users','investments','deposits','withdrawals','income_logs','announcements','vip_claims']);
-async function userFor(req,env){const t=(req.headers.get('authorization')||'').replace(/^Bearer\s+/i,'');if(!t)return null;return await env.DB.prepare('SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?').bind(await hash(t),Date.now()).first();}
-export default {async fetch(req,env){if(req.method==='OPTIONS')return new Response(null,{headers:cors});const u=new URL(req.url);try{
-if(u.pathname==='/api/health')return json({ok:true,database:'D1'});
-if(u.pathname==='/api/register'&&req.method==='POST'){const b=await req.json();if(!b.phone||!b.password||!b.name||String(b.password).length<6)return json({error:'Valid name, phone and password (6+ characters) required'},400);const uid=id(),ref='F1-'+String(b.phone).slice(-4)+'-'+uid.slice(0,5).toUpperCase();await env.DB.prepare('INSERT INTO users(id,phone,name,password_hash,ref_code,referred_by,created_at) VALUES(?,?,?,?,?,?,?)').bind(uid,String(b.phone),String(b.name),await hash(String(b.password)),ref,b.refCode||null,new Date().toISOString()).run();return json({ok:true});}
-if(u.pathname==='/api/login'&&req.method==='POST'){const b=await req.json(),x=await env.DB.prepare('SELECT * FROM users WHERE phone=?').bind(String(b.phone||'')).first();if(!x||x.password_hash!==await hash(String(b.password||'')))return json({error:'Invalid login details'},401);const token=id()+id();await env.DB.prepare('INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)').bind(await hash(token),x.id,Date.now()+2592000000).run();delete x.password_hash;return json({token,user:x});}
-if(u.pathname==='/api/logout'&&req.method==='POST'){const t=(req.headers.get('authorization')||'').replace(/^Bearer\s+/i,'');if(t)await env.DB.prepare('DELETE FROM sessions WHERE token_hash=?').bind(await hash(t)).run();return json({ok:true});}
-const me=await userFor(req,env);if(!me)return json({error:'Authentication required'},401);
-if(u.pathname==='/api/me') {const x={...me};delete x.password_hash;return json(x);}
-const m=u.pathname.match(/^\/api\/data\/([a-z_]+)(?:\/([^/]+))?$/);if(!m||!tables.has(m[1]))return json({error:'Not found'},404);const [,table,key]=m;
-if(req.method==='GET'){if(key){const row=await env.DB.prepare(`SELECT * FROM ${table} WHERE id=?`).bind(key).first();if(!row)return json({data:null});if(table!=='announcements'&&row.user_id!==me.id&&me.role!=='admin')return json({error:'Forbidden'},403);return json({data:decode(row)});}let rows=await env.DB.prepare(`SELECT * FROM ${table} ORDER BY rowid DESC LIMIT 1000`).all();rows=rows.results.filter(r=>table==='announcements'||r.user_id===me.id||me.role==='admin').map(decode);return json({data:rows});}
-if(req.method==='POST'){const b=await req.json(),rid=key||b.id||id();if(table!=='announcements'&&table!=='users'&&b.user_id&&b.user_id!==me.id&&me.role!=='admin')return json({error:'Forbidden'},403);const owner=table==='announcements'?null:(b.user_id||me.id);const data={...b};delete data.id;delete data.user_id;const created=data.createdAt||new Date().toISOString();const amount=Number(data.amount||0);const cols=table==='users'?['id','phone','name','password_hash','balance','ref_code','referred_by','role','created_at']:table==='investments'?['id','user_id','package_id','name','amount','daily_income','days','started_at','status','data']:table==='deposits'||table==='withdrawals'?['id','user_id','amount','status','created_at','data']:table==='income_logs'?['id','user_id','amount','type','created_at','data']:table==='announcements'?['id','title','message','created_at']:['id','user_id','milestone','created_at','data'];let vals;if(table==='users')return json({error:'Use registration endpoint'},403);if(table==='announcements')vals=[rid,data.title||'',data.message||'',created];else if(table==='investments')vals=[rid,owner,data.packageId||data.package_id||'',data.name||'',amount,Number(data.dailyIncome||0),Number(data.days||0),data.startedAt||created,data.status||'active',JSON.stringify(data)];else if(table==='deposits'||table==='withdrawals')vals=[rid,owner,amount,data.status||'pending',created,JSON.stringify(data)];else if(table==='income_logs')vals=[rid,owner,amount,data.type||'',created,JSON.stringify(data)];else vals=[rid,owner,data.milestone||'',created,JSON.stringify(data)];await env.DB.prepare(`INSERT INTO ${table}(${cols.join(',')}) VALUES(${cols.map(()=>'?').join(',')})`).bind(...vals).run();return json({id:rid});}
-if(req.method==='PATCH'&&key){if(table==='users'&&me.role!=='admin'&&key!==me.id)return json({error:'Forbidden'},403);const row=await env.DB.prepare(`SELECT * FROM ${table} WHERE id=?`).bind(key).first();if(!row)return json({error:'Not found'},404);if(table!=='announcements'&&row.user_id&&row.user_id!==me.id&&me.role!=='admin'&&key!==me.id)return json({error:'Forbidden'},403);const b=await req.json();if(table==='users'){const allowed=['name','balance','password_hash'];const sets=[],vals=[];for(const k of allowed)if(b[k]!==undefined){sets.push(`${k}=?`);vals.push(k==='password_hash'?await hash(String(b[k])):b[k]);}if(sets.length)await env.DB.prepare(`UPDATE users SET ${sets.join(',')} WHERE id=?`).bind(...vals,key).run();}else{const d={...decode(row),...b};await env.DB.prepare(`UPDATE ${table} SET data=? WHERE id=?`).bind(JSON.stringify(d),key).run();}return json({ok:true});}
-if(req.method==='DELETE'&&key){if(me.role!=='admin')return json({error:'Admin only'},403);await env.DB.prepare(`DELETE FROM ${table} WHERE id=?`).bind(key).run();return json({ok:true});}return json({error:'Method not allowed'},405);
-}catch(e){return json({error:e.message||'Server error'},500);}}};
-function decode(r){if(r.data){try{return {...r,...JSON.parse(r.data)}}catch{}}return r;}
+const headers = {
+  "Content-Type": "application/json",
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET,POST,PUT,DELETE,OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type,Authorization"
+};
+
+function response(data, status = 200) {
+  return new Response(JSON.stringify(data), { status, headers });
+}
+
+export default {
+  async fetch(request, env) {
+    if (request.method === "OPTIONS") {
+      return new Response(null, { headers });
+    }
+
+    if (!env.DB) {
+      return response({ success: false, error: "D1 binding DB is missing" }, 500);
+    }
+
+    const url = new URL(request.url);
+
+    if (url.pathname === "/api/health") {
+      try {
+        const result = await env.DB.prepare("SELECT 1 AS connected").first();
+        return response({
+          success: true,
+          worker: "online",
+          database: result?.connected === 1 ? "connected" : "error"
+        });
+      } catch (error) {
+        return response({ success: false, error: error.message }, 500);
+      }
+    }
+
+    if (url.pathname === "/api/init" && request.method === "POST") {
+      try {
+        const statements = [
+          `CREATE TABLE IF NOT EXISTS users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            phone TEXT UNIQUE NOT NULL,
+            password_hash TEXT NOT NULL,
+            name TEXT,
+            balance REAL DEFAULT 0,
+            ref_code TEXT UNIQUE,
+            referrer TEXT,
+            is_admin INTEGER DEFAULT 0,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+          )`,
+          `CREATE TABLE IF NOT EXISTS investments (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            package TEXT,
+            amount REAL NOT NULL,
+            status TEXT DEFAULT 'active',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+          )`,
+          `CREATE TABLE IF NOT EXISTS deposits (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            amount REAL NOT NULL,
+            status TEXT DEFAULT 'pending',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+          )`,
+          `CREATE TABLE IF NOT EXISTS withdrawals (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            amount REAL NOT NULL,
+            status TEXT DEFAULT 'pending',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+          )`,
+          `CREATE TABLE IF NOT EXISTS income_logs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            amount REAL NOT NULL,
+            description TEXT,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+          )`,
+          `CREATE TABLE IF NOT EXISTS announcements (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT,
+            message TEXT,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+          )`,
+          `CREATE TABLE IF NOT EXISTS vip_claims (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            milestone INTEGER,
+            reward REAL,
+            status TEXT DEFAULT 'pending',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+          )`
+        ];
+
+        for (const sql of statements) {
+          await env.DB.prepare(sql).run();
+        }
+
+        return response({ success: true, message: "D1 tables initialized" });
+      } catch (error) {
+        return response({ success: false, error: error.message }, 500);
+      }
+    }
+
+    return response({ success: false, error: "Endpoint not implemented", path: url.pathname }, 404);
+  }
+};
