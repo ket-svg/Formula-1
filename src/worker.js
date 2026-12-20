@@ -103,6 +103,7 @@ export default {
       }
     }
 
+    if (env.ASSETS) return env.ASSETS.fetch(request);
     return response({ success: false, error: "Endpoint not implemented", path: url.pathname }, 404);
   }
 };

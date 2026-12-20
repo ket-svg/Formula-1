@@ -33,3 +33,4 @@ Do not put your admin password in source code. Admin privileges are stored serve
 - The scheduled daily-income routine is included but must be validated against the actual business rules before real-money use. The existing package income figures may represent investment returns; verify all legal, financial and consumer-protection requirements before accepting funds.
 - Existing Firebase data is not imported. Back up and export it before switching production traffic.
 # Formula-1
+# Formula-1
