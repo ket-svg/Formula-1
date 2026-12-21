@@ -1,14 +1,15 @@
-name = "formula-1-platform"
+name = "fomular-1"
 main = "src/index.js"
-compatibility_date = "2026-12-01"
+compatibility_date = "2025-01-01"
 
+# Your app page is served from ./public. Only /api/* runs the Worker code.
 [assets]
 directory = "./public"
 binding = "ASSETS"
-run_worker_first = true
+run_worker_first = ["/api/*"]
 
+# Shared database (Cloudflare D1). The database_id is filled in during setup.
 [[d1_databases]]
 binding = "DB"
-database_name = "formula"
-database_id = "6705629c-a0df-4fc8-b42b-c0bc8e6db125"
-migrations_dir = "migrations"
+database_name = "fomular1"
+database_id = "00000000-0000-0000-0000-000000000000"

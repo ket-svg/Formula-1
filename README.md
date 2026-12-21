@@ -1,36 +1,37 @@
-# Formula One — Cloudflare D1 rebuild
+# FOMULAR 1 - Cloudflare Setup
 
-This rebuild removes Firebase entirely. The UI is served by Cloudflare Workers Static Assets and all account data is stored in the `formula` D1 database.
+Your app is the same design. It now stores all users and requests on Cloudflare,
+so every phone sees the same data.
 
-## Deploy from Termux
+You need: a free Cloudflare account and Node.js installed (nodejs.org).
+Open a terminal inside this folder and run these four commands, in order.
 
-1. Install dependencies once: `npm install -g wrangler`
-2. From this folder, authenticate: `npx wrangler login`
-3. Apply the database schema: `npx wrangler d1 migrations apply formula --remote`
-4. Deploy: `npx wrangler deploy`
+1. Sign in to Cloudflare (opens your browser once):
 
-The configured D1 database ID is `6705629c-a0df-4fc8-b42b-c0bc8e6db125`.
+       npx wrangler login
 
-## Create the first administrator
+2. Create the shared database:
 
-Register your own account through the website, then run this command with your exact phone number:
+       npx wrangler d1 create fomular1
 
-`npx wrangler d1 execute formula --remote --command "UPDATE users SET role='admin' WHERE phone='YOUR_PHONE_NUMBER'"`
+   The output shows a "database_id". Copy it and paste it into wrangler.toml,
+   replacing the zeros in: database_id = "00000000-0000-0000-0000-000000000000"
 
-Do not put your admin password in source code. Admin privileges are stored server-side in D1.
+3. Create the tables:
 
-## API
+       npx wrangler d1 execute fomular1 --remote --file=schema.sql
 
-- `POST /api/register`, `POST /api/login`, `GET /api/me`, `POST /api/logout`
-- `POST /api/buy`, `POST /api/deposit`, `POST /api/withdraw`
-- `GET /api/admin/queue`, `POST /api/admin/decision`
+4. Publish the app:
 
-## Important scope notes
+       npx wrangler deploy
 
-- Deposits are submitted for manual review; this does not integrate a mobile-money payment gateway.
-- Withdrawals are requests for an operator to process; approval marks them paid but does not send money automatically.
-- This first migration does not yet implement referral commission payouts, VIP rewards, password reset, or legacy Firebase-data import.
-- The scheduled daily-income routine is included but must be validated against the actual business rules before real-money use. The existing package income figures may represent investment returns; verify all legal, financial and consumer-protection requirements before accepting funds.
-- Existing Firebase data is not imported. Back up and export it before switching production traffic.
-# Formula-1
-# Formula-1
+Wrangler prints your live link, like https://fomular-1.<your-subdomain>.workers.dev
+Open it on any phone. Accounts and requests appear for everyone.
+
+Admin login: phone 0758878297 with the admin password set in the app
+(register that account first on the live site).
+
+Notes
+- Passwords are stored as salted hashes on the server and are never sent to phones.
+- To update the app later, change the files and run "npx wrangler deploy" again.
+- The data is kept in your Cloudflare D1 database.
